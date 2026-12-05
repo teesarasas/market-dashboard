@@ -84,6 +84,29 @@ def close_problem(reason: str, price, note) -> str | None:
     return None
 
 
+def day_extremes(ind: pd.DataFrame):
+    """(high, low) of the current trading day so far: the day of the last bar (17:00 New York rollover)."""
+    from indicators import daily
+    day = daily.trading_day(ind.index)
+    today = ind[day == day.iloc[-1]]
+    return float(today["high"].max()), float(today["low"].min())
+
+
+def auto_labels(side: str, entry: float, pdh, pdl, day_high, day_low, atr_day) -> list:
+    """Objective entry labels (definitions in config.py). Missing inputs just skip that label."""
+    long = side == "Long"
+    labels = []
+    beyond = (pdh is not None and not pd.isna(pdh) and entry > pdh) if long else \
+             (pdl is not None and not pd.isna(pdl) and entry < pdl)
+    if beyond:
+        labels.append("Breakout")
+    if atr_day and not pd.isna(atr_day) and atr_day > 0:
+        back = (day_high - entry) if long else (entry - day_low)
+        if back / atr_day >= config.PULLBACK_MIN_ATR - 1e-9:      # tolerance for float prices
+            labels.append("Pullback")
+    return labels or ["Continuation"]
+
+
 def clean(value):
     """JSON-safe: numpy -> python, NaN/inf -> None, timestamps -> ISO strings."""
     if isinstance(value, dict):

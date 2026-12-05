@@ -175,3 +175,37 @@ def test_supabase_known_and_add():
     assert s.known(NOW) == {("EURUSD", pd.Timestamp("2026-11-24 07:10", tz="UTC"), "alert")}
     s.add([{"kind": "setup"}])
     assert calls[-1][0] == "POST" and calls[-1][3] == "return=minimal"
+
+
+def test_recent_alert_csv_supabase_and_unknown(tmp_path):
+    now = pd.Timestamp("2026-11-24 07:35", tz="UTC")
+    csv = store.CsvSignals(str(tmp_path / "s.csv"))
+    csv.add([{"kind": "alert", "symbol": "EURUSD", "side": "Long", "bar_time": pd.Timestamp("2026-11-24 07:10", tz="UTC")},
+             {"kind": "setup", "symbol": "GBPUSD", "side": "Long", "bar_time": pd.Timestamp("2026-11-24 07:20", tz="UTC")},
+             {"kind": "alert", "symbol": "EURUSD", "side": "Long", "bar_time": pd.Timestamp("2026-11-24 05:00", tz="UTC")}])
+    assert store.recent_alert("EURUSD", "Long", now, csv) == ("yes", pd.Timestamp("2026-11-24 07:10", tz="UTC"))
+    assert store.recent_alert("EURUSD", "Short", now, csv) == ("no", None)
+    assert store.recent_alert("GBPUSD", "Long", now, csv) == ("no", None)          # setups don't count
+    assert store.recent_alert("EURUSD", "Long", now + pd.Timedelta(hours=1), csv) == ("no", None)   # too old
+
+    seen = {}
+
+    class Resp:
+        status_code, text = 200, "x"
+
+        def json(self):
+            return [{"bar_time": "2026-11-24T07:10:00+00:00"}]
+
+    class Http:
+        def request(self, method, url, params=None, json=None, headers=None, timeout=None):
+            seen["params"] = dict(params) | {"bar_time": [v for k, v in params if k == "bar_time"]}
+            return Resp()
+
+    sb = store.SupabaseSignals("https://x.supabase.co", "sb_secret_abc", http=Http())
+    assert store.recent_alert("EURUSD", "Long", now, sb)[0] == "yes"
+    assert seen["params"]["kind"] == "eq.alert" and seen["params"]["symbol"] == "eq.EURUSD"
+
+    class Broken:
+        def latest_alert(self, *a):
+            raise RuntimeError("down")
+    assert store.recent_alert("EURUSD", "Long", now, Broken()) == ("unknown", None)

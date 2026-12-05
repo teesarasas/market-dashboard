@@ -1,3 +1,4 @@
+import json
 import pandas as pd
 import streamlit as st
 
@@ -100,6 +101,20 @@ for _, t in open_trades.iterrows():
                         f"Closed {t['pair']} {t['side']}: {r:+.2f}R ({pnl:+,.2f} {config.ACCOUNT_CURRENCY}).")
                     st.rerun()
 
+def labels_text(t) -> str:
+    """Automatic labels for trades logged since they were added; older trades show their hand-picked tags."""
+    tags = t.get("tags")
+    tags = list(tags) if isinstance(tags, (list, tuple)) else []
+    snap = t.get("snapshot")
+    if isinstance(snap, str):
+        try:
+            snap = json.loads(snap)
+        except ValueError:
+            snap = None
+    auto = isinstance(snap, dict) and "auto_labels" in snap
+    return ", ".join(tags) if auto or not tags else "Picked: " + ", ".join(tags)
+
+
 # ---------------- Closed and skipped ----------------
 st.subheader("Closed and skipped")
 if recent.empty:
@@ -112,7 +127,7 @@ else:
         rows.append({
             "Entry": local(t["entry_time"]).strftime("%d %b %H:%M"),
             "Pair": t["pair"], "Side": t["side"], "Status": t["status"],
-            "Why": ", ".join(tags) if isinstance(tags, list) else "",
+            "Labels": labels_text(t),
             "Exit": t.get("exit_reason") if closed else "",
             "Exit note": t.get("exit_note") if closed and isinstance(t.get("exit_note"), str) else "",
             "R": float(t["r_result"]) if closed and pd.notna(t.get("r_result")) else None,

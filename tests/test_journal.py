@@ -139,3 +139,27 @@ def test_close_problem_requires_price_and_manual_reason():
     assert journal.close_problem("Closed manually", 1.1, "   ") == "Write why you closed it manually."
     assert journal.close_problem("Closed manually", 1.1, None) == "Write why you closed it manually."
     assert journal.close_problem("Closed manually", 1.1, "News at 21:30") is None
+
+
+def test_auto_labels():
+    lab = journal.auto_labels
+    # long beyond yesterday's high, close to today's high -> Breakout only
+    assert lab("Long", 1.105, 1.100, 1.090, 1.106, 1.095, 0.01) == ["Breakout"]
+    # long inside yesterday's range, 0.4 ATR below today's high -> Pullback
+    assert lab("Long", 1.095, 1.100, 1.090, 1.099, 1.092, 0.01) == ["Pullback"]
+    # long above PDH but pulled back 0.5 ATR from today's high -> both
+    assert lab("Long", 1.102, 1.100, 1.090, 1.107, 1.095, 0.01) == ["Breakout", "Pullback"]
+    # short below PDL, near today's low -> Breakout; short 0.29 ATR off the low -> not a pullback
+    assert lab("Short", 1.088, 1.100, 1.090, 1.095, 1.0875, 0.01) == ["Breakout"]
+    assert lab("Short", 1.0929, 1.100, 1.090, 1.095, 1.090, 0.01) == ["Continuation"]
+    assert lab("Short", 1.093, 1.100, 1.090, 1.095, 1.090, 0.01) == ["Pullback"]   # exactly 0.3 ATR counts
+    # missing ATR / yesterday's levels: those labels are skipped
+    assert lab("Long", 1.095, None, None, 1.099, 1.092, None) == ["Continuation"]
+
+
+def test_day_extremes_uses_today_only():
+    idx = pd.date_range("2026-11-24 20:00", periods=24, freq="10min", tz="UTC")   # crosses 22:00 UTC rollover
+    df = pd.DataFrame({"high": np.arange(24) + 10.0, "low": np.arange(24) + 5.0}, index=idx)
+    df.iloc[0, 0] = 99.0                                  # yesterday's big high must be ignored
+    hi, lo = journal.day_extremes(df)
+    assert hi == 33.0 and lo == 17.0                       # bars from 22:00 UTC onwards (index 12..23)

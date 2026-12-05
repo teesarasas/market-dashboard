@@ -1,4 +1,4 @@
-# Market dashboard
+ # Market dashboard
 
 Trend filter across FX majors, crosses, and gold on 10-minute bars:
 price vs EMA120, ADX regime with hysteresis, and a strength score (ATRs from EMA).

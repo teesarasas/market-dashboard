@@ -3,6 +3,7 @@ import streamlit as st
 
 import config
 import ui
+from bot import store as signal_store
 from data import tradelog
 from data.fetch import load_daily, symbol_map
 from indicators import currency, journal, risk
@@ -28,6 +29,11 @@ if not tradable:
 
 today = risk.current_trading_day(pd.Timestamp.now(tz="UTC"))
 daily_bars, daily_errors = load_daily(config.DATA_PROVIDER, str(today.date()))
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def cached_alert(symbol, side, minute):
+    return signal_store.recent_alert(symbol, side, minute)
 
 
 def qp_float(key, default):
@@ -231,7 +237,6 @@ with right:
     if msg:
         st.success(msg)
     if st.session_state.pop("_clear_log_inputs", False):
-        st.session_state["log_tags"] = []
         st.session_state["log_note"] = ""
 
     tp_mode = st.radio("Take profit", ["R multiple", "Band"], horizontal=True, key="tp_mode")
@@ -257,15 +262,28 @@ with right:
         st.caption(f"Take profit {tp:.{dec}f}: {abs(tp - entry) / pip:.1f} pips, "
                    f"{abs(tp - entry) / distance:.2f}R, about {abs(tp - entry) / distance * res['risk']:,.2f} {cur}.")
 
-    tags = st.multiselect("Why (pick 1-3)", config.JOURNAL_TAGS, max_selections=3, key="log_tags")
+    # Entry labels, worked out from the data (definitions in config.py) instead of picked by eye
+    ind_now = history[name]
+    day_high, day_low = journal.day_extremes(ind_now)
+    labels = journal.auto_labels(side, entry, ind_now["pdh"].iloc[-1], ind_now["pdl"].iloc[-1],
+                                 day_high, day_low, atr_day)
+    alert_status, alert_bar = cached_alert(name, side, pd.Timestamp.now(tz="UTC").floor("min"))
+    if alert_status == "yes":
+        alert_label = f"Bot alert ✓ {(alert_bar + pd.Timedelta(config.TIMEFRAME)).tz_convert(config.DISPLAY_TZ):%H:%M}"
+    else:
+        alert_label = {"no": "No bot alert", "unknown": "Bot alert: can't check"}[alert_status]
+    st.markdown("Auto: " + " ".join(f":gray-badge[{c}]" for c in labels + [alert_label]))
+    st.caption(f"Breakout = entry beyond yesterday's {'high' if side == 'Long' else 'low'} · "
+               f"Pullback = entry ≥ {config.PULLBACK_MIN_ATR:g} daily ATR back from today's "
+               f"{'high' if side == 'Long' else 'low'} · Continuation = neither. "
+               f"Bot alert = an alert for this pair and side in the last {config.LOG_ALERT_WINDOW_MIN} minutes.")
+    tags = labels + ([] if alert_status == "unknown" else ["Bot alert" if alert_status == "yes" else "No bot alert"])
     note = st.text_input("Note (optional)", key="log_note")
-    ready = bool(tags) and tp is not None
+    ready = tp is not None
     b1, b2 = st.columns(2)
     take = b1.button("Log trade", type="primary", disabled=not ready or res["lots"] == 0, width="stretch")
     skip = b2.button("Log as skipped", disabled=not ready, width="stretch",
                      help="A setup you looked at but didn't take. Its outcome is worked out later.")
-    if not tags:
-        st.caption("Pick at least one reason to enable logging.")
 
     if take or skip:
         now = pd.Timestamp.now(tz="UTC")
@@ -280,6 +298,12 @@ with right:
             snapshot = journal.build_snapshot(name, vendor, history[name], now,
                                               journal.currency_snapshot(history, smap), dist, entry, atr_day,
                                               breakout)
+            snapshot.update(journal.clean({
+                "auto_labels": labels, "alert": alert_status,
+                "alert_bar_time": alert_bar if alert_status == "yes" else None,
+                "day_high": day_high, "day_low": day_low,
+                "pdh": ind_now["pdh"].iloc[-1], "pdl": ind_now["pdl"].iloc[-1],
+            }))
             row = journal.clean({
                 "status": "open" if take else "skipped",
                 "entry_time": now.isoformat(),

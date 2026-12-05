@@ -149,10 +149,12 @@ ATR_STOP_DEFAULT_MULT = {"Daily ATR(14)": 0.5, "10-min ATR(14)": 3.0}
 # --- Trade log ---
 JOURNAL_TABLE = "trades"                 # Supabase table (sql/trades.sql)
 JOURNAL_DEMO_FILE = "trade_log_demo.csv" # used in demo mode instead of Supabase
-JOURNAL_TAGS = [
-    "Breakout", "Pullback", "Strongest vs weakest", "Trend continuation",
-    "Range fade", "Room left (ADR low)", "News", "Other",
-]
+# Entry labels are worked out automatically when you log (no picking by eye):
+#   Breakout     = entry beyond yesterday's high (long) / low (short)
+#   Pullback     = entry at least PULLBACK_MIN_ATR daily ATR back from today's high (long) / low (short)
+#   Continuation = neither of the above.   A trade can be both Breakout and Pullback.
+PULLBACK_MIN_ATR = 0.3
+LOG_ALERT_WINDOW_MIN = 30     # a bot alert counts for a logged trade if its bar closed within this many minutes
 DISPLAY_TZ = "Asia/Bangkok"              # times shown on the Trade log page
 SESSIONS = [(0, "Asia"), (7, "London"), (12, "London/NY overlap"), (16, "New York"), (21, "Late")]  # UTC start hour
 

@@ -15,6 +15,12 @@ class SupabaseSignals(tradelog.SupabaseLog):
     def __init__(self, url, key_, http=None):
         super().__init__(url, key_, table=config.SIGNAL_TABLE, session=http)
 
+    def latest_alert(self, symbol: str, side: str, since: pd.Timestamp):
+        rows = self._send("GET", params=[
+            ("select", "bar_time"), ("symbol", f"eq.{symbol}"), ("side", f"eq.{side}"), ("kind", "eq.alert"),
+            ("bar_time", f"gte.{since.isoformat()}"), ("order", "bar_time.desc"), ("limit", "1")])
+        return pd.Timestamp(rows[0]["bar_time"]) if rows else None
+
     def known(self, since: pd.Timestamp) -> set:
         rows = self._send("GET", params={"select": "symbol,bar_time,kind", "bar_time": f"gte.{since.isoformat()}"})
         return {key(r) for r in rows}
@@ -41,6 +47,38 @@ class CsvSignals:
             new = pd.DataFrame([{k: (str(v) if isinstance(v, (dict, list)) else v) for k, v in r.items()}
                                 for r in rows])
             pd.concat([self._read(), new], ignore_index=True).to_csv(self.path, index=False)
+
+
+def _csv_latest_alert(self, symbol, side, since):
+    df = self._read()
+    if df.empty:
+        return None
+    t = pd.to_datetime(df["bar_time"], utc=True, format="mixed")
+    hit = (df["symbol"] == symbol) & (df["side"] == side) & (df["kind"] == "alert") & (t >= since)
+    return t[hit].max() if hit.any() else None
+
+
+CsvSignals.latest_alert = _csv_latest_alert
+
+
+def recent_alert(symbol: str, side: str, now: pd.Timestamp, store=None):
+    """("yes", bar_time) if the bot alerted this pair and side with a bar that closed within
+    LOG_ALERT_WINDOW_MIN minutes before now; ("no", None) if not; ("unknown", None) if it can't check."""
+    try:
+        if store is None:
+            if config.DATA_PROVIDER == "demo":
+                store = CsvSignals(config.SIGNAL_DEMO_FILE)
+            else:
+                url = tradelog._secret("SUPABASE_URL", "supabase", "url")
+                k = tradelog._secret("SUPABASE_KEY", "supabase", "key")
+                if not url or not k:
+                    return "unknown", None
+                store = SupabaseSignals(url, k)
+        since = now - pd.Timedelta(minutes=config.LOG_ALERT_WINDOW_MIN) - pd.Timedelta(config.TIMEFRAME)
+        t = store.latest_alert(symbol, side, since)
+    except Exception:
+        return "unknown", None
+    return ("yes", t) if t is not None else ("no", None)
 
 
 class DryRun:
