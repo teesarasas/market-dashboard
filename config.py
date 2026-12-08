@@ -185,6 +185,10 @@ SIGNAL_DEMO_FILE = "signals_demo.csv"
 MAX_OPEN_TRADES = 2            # the alert warns when you're already at this many open trades
 MAX_TRADES_PER_DAY = 4         # ... when you've already entered this many today (FTMO day: 17:00 New York)
 DAILY_LOSS_STOP_PCT = 1.0      # ... when today's closed trades have lost this % of the balance
+# One trade per pair per day: once you've logged a trade on a pair today (open or closed, either side), the bot
+# stops sending alerts for that pair until the next FTMO day (17:00 New York). Muted alerts are still recorded
+# (sent = false, snapshot.muted) so we can check later whether they would have worked.
+SIGNAL_MUTE_TRADED_TODAY = True
 # No alerts for bars closing in this New York window: spreads blow out around the 17:00 rollover and gold
 # is closed 17:00-18:00. Signals there are still recorded.
 SIGNAL_ROLLOVER_PAUSE_NY = ("16:50", "18:00")

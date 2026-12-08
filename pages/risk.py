@@ -3,6 +3,7 @@ import streamlit as st
 
 import config
 import ui
+from bot import run as bot_run
 from bot import store as signal_store
 from data import tradelog
 from data.fetch import load_daily, symbol_map
@@ -29,6 +30,11 @@ if not tradable:
 
 today = risk.current_trading_day(pd.Timestamp.now(tz="UTC"))
 daily_bars, daily_errors = load_daily(config.DATA_PROVIDER, str(today.date()))
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def cached_pairs_today(minute):
+    return bot_run.account_status(minute).get("pairs_today")
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -272,12 +278,17 @@ with right:
         alert_label = f"Bot alert ✓ {(alert_bar + pd.Timedelta(config.TIMEFRAME)).tz_convert(config.DISPLAY_TZ):%H:%M}"
     else:
         alert_label = {"no": "No bot alert", "unknown": "Bot alert: can't check"}[alert_status]
+    if alert_status == "unknown":
+        st.caption(f"Bot alert check failed: {alert_bar}")
     st.markdown("Auto: " + " ".join(f":gray-badge[{c}]" for c in labels + [alert_label]))
     st.caption(f"Breakout = entry beyond yesterday's {'high' if side == 'Long' else 'low'} · "
                f"Pullback = entry ≥ {config.PULLBACK_MIN_ATR:g} daily ATR back from today's "
                f"{'high' if side == 'Long' else 'low'} · Continuation = neither. "
                f"Bot alert = an alert for this pair and side in the last {config.LOG_ALERT_WINDOW_MIN} minutes.")
     tags = labels + ([] if alert_status == "unknown" else ["Bot alert" if alert_status == "yes" else "No bot alert"])
+    done_today = (cached_pairs_today(pd.Timestamp.now(tz="UTC").floor("min")) or {}).get(name)
+    if config.SIGNAL_MUTE_TRADED_TODAY and done_today:
+        st.warning(f"You already traded {name} today ({done_today}). Your rule: one trade per pair per day.")
     note = st.text_input("Note (optional)", key="log_note")
     ready = tp is not None
     b1, b2 = st.columns(2)
@@ -301,6 +312,7 @@ with right:
             snapshot.update(journal.clean({
                 "auto_labels": labels, "alert": alert_status,
                 "alert_bar_time": alert_bar if alert_status == "yes" else None,
+                "alert_error": alert_bar if alert_status == "unknown" else None,
                 "day_high": day_high, "day_low": day_low,
                 "pdh": ind_now["pdh"].iloc[-1], "pdl": ind_now["pdl"].iloc[-1],
             }))
@@ -319,6 +331,7 @@ with right:
             except tradelog.TradeLogError as e:
                 st.error(f"Not logged: {e}")
             else:
+                cached_pairs_today.clear()
                 st.session_state["_recent_logs"] = {**recent_logs, signature: now}
                 st.session_state["_log_msg"] = (
                     f"Logged {'trade' if take else 'skipped setup'}: {name} {side} at {entry:.{dec}f} "

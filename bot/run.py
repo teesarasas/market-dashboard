@@ -1,5 +1,6 @@
 """Signal bot: run every 10 minutes (cron). Checks the last closed 10m bars of every tradable instrument,
 records new setups in Supabase and sends a Telegram alert when all alert conditions pass.
+No alert is sent for a pair you've already traded today (SIGNAL_MUTE_TRADED_TODAY); it is still recorded.
 
     python -m bot.run            normal run
     python -m bot.run --dry-run  print what it would send/record; sends and stores nothing
@@ -41,7 +42,7 @@ def quiet(now: pd.Timestamp) -> bool:
 def account_status(now: pd.Timestamp) -> dict:
     """Open trades, trades entered today and today's loss, from the trade log. Unknown -> None values.
     'Today' is the FTMO day: it starts at the 17:00 New York rollover (midnight FTMO server time)."""
-    unknown = {"open": None, "trades_today": None, "loss_today_pct": None}
+    unknown = {"open": None, "trades_today": None, "loss_today_pct": None, "pairs_today": None}
     try:
         log, _ = tradelog.get_log()
         if log is None:
@@ -52,7 +53,7 @@ def account_status(now: pd.Timestamp) -> dict:
     today = daily.trading_day(pd.DatetimeIndex([now])).iloc[0]
     rows = pd.concat([opened, recent], ignore_index=True)
     if rows.empty:
-        return {"open": [], "trades_today": 0, "loss_today_pct": 0.0}
+        return {"open": [], "trades_today": 0, "loss_today_pct": 0.0, "pairs_today": {}}
     entry = pd.to_datetime(rows["entry_time"], utc=True, format="mixed")
     rows = rows[(daily.trading_day(pd.DatetimeIndex(entry)).to_numpy() == today) & (rows["status"] != "skipped")]
     closed = rows[rows["status"] == "closed"]
@@ -60,7 +61,26 @@ def account_status(now: pd.Timestamp) -> dict:
     balance = pd.to_numeric(rows.get("balance"), errors="coerce").dropna()
     loss_pct = max(0.0, -pnl / balance.iloc[0] * 100) if len(balance) else None
     return {"open": list(zip(opened.get("pair", []), opened.get("side", []))) if not opened.empty else [],
-            "trades_today": len(rows), "loss_today_pct": loss_pct}
+            "trades_today": len(rows), "loss_today_pct": loss_pct, "pairs_today": pairs_today(rows)}
+
+
+def pairs_today(rows: pd.DataFrame) -> dict:
+    """{pair: "EURUSD long -1.00R, short open"}: today's logged trades per pair, oldest first."""
+    out = {}
+    rows = rows.assign(_t=pd.to_datetime(rows["entry_time"], utc=True, format="mixed")).sort_values("_t")
+    for _, r in rows.iterrows():
+        res = r.get("r_result")
+        how = "open" if r["status"] == "open" else (f"{float(res):+.2f}R" if pd.notna(res) else "closed")
+        out.setdefault(r["pair"], []).append(f"{str(r['side']).lower()} {how}")
+    return {p: ", ".join(v) for p, v in out.items()}
+
+
+def muted_reason(e: dict, account: dict):
+    """Why this alert is not sent (one trade per pair per day), or None. Unknown trade log -> not muted."""
+    if not config.SIGNAL_MUTE_TRADED_TODAY:
+        return None
+    done = (account.get("pairs_today") or {}).get(e["symbol"])
+    return f"already traded {e['symbol']} today ({done})" if done else None
 
 
 def to_row(e: dict, sent: bool) -> dict:
@@ -115,7 +135,11 @@ def main(argv=None, now=None) -> int:
         sent = False
         if e["kind"] == "alert":
             text = signals.message(e, signals.rule_warnings(e, account, vendor_of))
-            if args.dry_run:
+            muted = muted_reason(e, account)
+            if muted:
+                e["muted"] = muted
+                print(f"muted {e['symbol']} {e['side']}: {muted}")
+            elif args.dry_run:
                 print(text, "\n")
             elif quiet(fetched_at) or signals.in_rollover_pause(e["bar_time"]):
                 print(f"quiet hours / rollover: not sent {e['symbol']} {e['side']}")

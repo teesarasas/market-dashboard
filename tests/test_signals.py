@@ -208,4 +208,41 @@ def test_recent_alert_csv_supabase_and_unknown(tmp_path):
     class Broken:
         def latest_alert(self, *a):
             raise RuntimeError("down")
-    assert store.recent_alert("EURUSD", "Long", now, Broken()) == ("unknown", None)
+    assert store.recent_alert("EURUSD", "Long", now, Broken()) == ("unknown", "RuntimeError: down")
+
+
+def test_one_trade_per_pair_per_day_mutes_but_records(monkeypatch, tmp_path):
+    ind_bars = {"EURUSD": frame([False] * 6 + [True], n=200)}
+    monkeypatch.setattr(config, "DATA_PROVIDER", "demo")
+    monkeypatch.setattr(config, "SIGNAL_DEMO_FILE", str(tmp_path / "s.csv"))
+    monkeypatch.setattr(run.fetch, "fetch_10m", lambda p, g: (ind_bars, {}, NOW))
+    monkeypatch.setattr(run, "find_events", lambda bars, now: [
+        {"kind": "alert", **signals.describe("EURUSD", "EUR/USD", bars["EURUSD"], bars["EURUSD"].index[-2], {})}])
+    monkeypatch.setattr(run, "account_status", lambda now: {"open": [], "trades_today": 1, "loss_today_pct": 0.0,
+                                                             "pairs_today": {"EURUSD": "short -1.00R"}})
+    fake = FakeTelegram()
+    monkeypatch.setattr(telegram, "send", fake)
+    assert run.main([], now=NOW) == 0
+    assert fake.sent == []
+    saved = pd.read_csv(tmp_path / "s.csv")
+    assert not saved["sent"].item() and "already traded EURUSD today (short -1.00R)" in saved["snapshot"].item()
+
+    monkeypatch.setattr(config, "SIGNAL_MUTE_TRADED_TODAY", False)      # switch off -> sent as before
+    assert run.muted_reason({"symbol": "EURUSD"}, {"pairs_today": {"EURUSD": "long open"}}) is None
+    monkeypatch.setattr(config, "SIGNAL_MUTE_TRADED_TODAY", True)
+    assert run.muted_reason({"symbol": "GBPUSD"}, {"pairs_today": {"EURUSD": "long open"}}) is None
+    assert run.muted_reason({"symbol": "EURUSD"}, {"pairs_today": None}) is None   # log unreachable: not muted
+
+
+def test_pairs_today_lists_each_trade(monkeypatch, tmp_path):
+    from data import tradelog
+    log = tradelog.CsvLog(str(tmp_path / "t.csv"))
+    base = {"pair": "AUDUSD", "entry": 1.1, "sl": 1.09, "balance": 100_000, "tags": [], "snapshot": {}}
+    log.add({**base, "status": "closed", "side": "Long", "entry_time": "2026-11-24T02:00:00+00:00",
+             "pnl": -150.0, "r_result": -1.0})
+    log.add({**base, "status": "open", "side": "Short", "entry_time": "2026-11-24T05:00:00+00:00"})
+    log.add({**base, "status": "closed", "pair": "EURUSD", "side": "Long",
+             "entry_time": "2026-11-23T20:00:00+00:00", "pnl": 100.0, "r_result": 0.7})   # yesterday
+    log.add({**base, "status": "skipped", "pair": "GBPUSD", "side": "Long", "entry_time": "2026-11-24T04:00:00+00:00"})
+    monkeypatch.setattr(tradelog, "get_log", lambda: (log, None))
+    assert run.account_status(NOW)["pairs_today"] == {"AUDUSD": "long -1.00R, short open"}

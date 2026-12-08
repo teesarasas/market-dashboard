@@ -63,7 +63,7 @@ CsvSignals.latest_alert = _csv_latest_alert
 
 def recent_alert(symbol: str, side: str, now: pd.Timestamp, store=None):
     """("yes", bar_time) if the bot alerted this pair and side with a bar that closed within
-    LOG_ALERT_WINDOW_MIN minutes before now; ("no", None) if not; ("unknown", None) if it can't check."""
+    LOG_ALERT_WINDOW_MIN minutes before now; ("no", None) if not; ("unknown", reason) if it can't check."""
     try:
         if store is None:
             if config.DATA_PROVIDER == "demo":
@@ -72,12 +72,12 @@ def recent_alert(symbol: str, side: str, now: pd.Timestamp, store=None):
                 url = tradelog._secret("SUPABASE_URL", "supabase", "url")
                 k = tradelog._secret("SUPABASE_KEY", "supabase", "key")
                 if not url or not k:
-                    return "unknown", None
+                    return "unknown", "Supabase URL/key not found in secrets"
                 store = SupabaseSignals(url, k)
         since = now - pd.Timedelta(minutes=config.LOG_ALERT_WINDOW_MIN) - pd.Timedelta(config.TIMEFRAME)
         t = store.latest_alert(symbol, side, since)
-    except Exception:
-        return "unknown", None
+    except Exception as e:
+        return "unknown", f"{type(e).__name__}: {e}"[:200]
     return ("yes", t) if t is not None else ("no", None)
 
 
