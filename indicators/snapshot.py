@@ -5,6 +5,13 @@ import config
 from indicators import daily, trend
 
 
+def last_closed_h1_side(ind: pd.DataFrame):
+    """Side of the last completed H1 bar as of the last *closed* 10m bar (the final bar is still forming)."""
+    if "h1_closed_side" not in ind or len(ind) < 2:
+        return None
+    return ind["h1_closed_side"].iloc[-2]
+
+
 def build(bars: dict, symbol_map: dict, now: pd.Timestamp):
     history, rows = {}, []
 
@@ -23,8 +30,7 @@ def build(bars: dict, symbol_map: dict, now: pd.Timestamp):
                 "Symbol": name,
                 "Price": last["close"],
                 "Side": "Above" if last["close"] > last["ema"] else "Below",
-                "H1 side": (None if pd.isna(last["ema_h1"])
-                            else "Above" if last["close"] > last["ema_h1"] else "Below"),
+                "H1 side": trend.h1_label(last["close"], last["ema_h1"], last_closed_h1_side(ind)),
                 "ADX": last["adx"],
                 "+DI": last["plus_di"],
                 "-DI": last["minus_di"],

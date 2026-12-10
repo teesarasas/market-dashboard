@@ -90,6 +90,31 @@ def htf_ema(close: pd.Series, rule: str, length: int) -> pd.Series:
     return pd.Series(np.where(count_at >= length, live, np.nan), index=close.index)
 
 
+def htf_closed_side(close: pd.Series, rule: str, length: int) -> pd.Series:
+    """For each lower-timeframe bar, once it has closed: +1 if the last completed higher-timeframe bar closed
+    above its EMA, -1 if below, NaN until the EMA exists. The last 10m bar of an hour completes that hour."""
+    hourly = close.resample(rule, label="left", closed="left").last().dropna()
+    ema = hourly.ewm(span=length, adjust=False).mean()
+    side = np.sign(hourly - ema).where(np.arange(1, len(hourly) + 1) >= length)
+    bucket = close.index.floor(rule)
+    bar = pd.Timedelta(config.TIMEFRAME)
+    ends_hour = (close.index + bar).floor(rule) != bucket
+    current = side.reindex(bucket).to_numpy()              # this bar's own hour (complete only at its last bar)
+    previous = side.shift(1).reindex(bucket).to_numpy()   # the hour before
+    return pd.Series(np.where(ends_hour, current, previous), index=close.index)
+
+
+def h1_label(close, ema_h1, closed_side):
+    """H1 filter label. "Above"/"Below" when the live price and the last completed H1 bar agree;
+    "Waiting" when the last H1 bar closed on the other side and the current hour hasn't confirmed yet."""
+    if ema_h1 is None or pd.isna(ema_h1):
+        return None
+    live = 1 if close > ema_h1 else -1
+    if closed_side is None or pd.isna(closed_side) or closed_side == live:
+        return "Above" if live > 0 else "Below"
+    return "Waiting"
+
+
 def compute(df: pd.DataFrame) -> pd.DataFrame:
     """Adds all indicator columns to a 10m OHLC frame."""
     out = df.copy()
@@ -101,6 +126,7 @@ def compute(df: pd.DataFrame) -> pd.DataFrame:
     out["natr"] = out["atr"] / out["close"] * 100
     out["regime"] = adx_regime(out["adx"])
     out["ema_h1"] = htf_ema(out["close"], config.H1_RULE, config.H1_EMA_LENGTH)
+    out["h1_closed_side"] = htf_closed_side(out["close"], config.H1_RULE, config.H1_EMA_LENGTH)
 
     # EMA lag: price has crossed the EMA but the EMA still slopes the other way
     out["ema_slope_atr"] = (out["ema"] - out["ema"].shift(config.SLOPE_BARS)) / out["atr"]

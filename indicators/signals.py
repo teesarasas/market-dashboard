@@ -12,7 +12,8 @@ BAR = pd.Timedelta(config.TIMEFRAME)
 
 def bar_table(ind: pd.DataFrame) -> pd.DataFrame:
     """Indicator frame -> one row per bar with the Overview's column names, ready for screen.checks."""
-    h1 = np.where(ind["ema_h1"].isna(), None, np.where(ind["close"] > ind["ema_h1"], "Above", "Below"))
+    closed_side = ind["h1_closed_side"] if "h1_closed_side" in ind else pd.Series(np.nan, index=ind.index)
+    h1 = [trend.h1_label(c, e, s) for c, e, s in zip(ind["close"], ind["ema_h1"], closed_side)]
     return pd.DataFrame({
         "State": ind["state"], "ADX": ind["adx"], "DI spread": ind["di_spread"],
         "ADR used %": ind["adr_used"], "Prev-day pos %": ind["prev_day_pos"], "H1 side": h1,
@@ -57,6 +58,8 @@ def describe(name: str, vendor: str, ind: pd.DataFrame, t: pd.Timestamp, ccy: di
         "price": row["close"], "state": row["state"], "adx": row["adx"], "di_spread": row["di_spread"],
         "adr_used": row["adr_used"], "prev_day_pos": row["prev_day_pos"], "score": row["score"],
         "natr": row["natr"], "atr_10m": row["atr"], "ema_h1": row["ema_h1"], "h1_side": table["H1 side"].iloc[0],
+        "h1_closed_side": row.get("h1_closed_side"),
+        "h1_dist_adr": d * (row["close"] - row["ema_h1"]) / row["adr"] if row["adr"] else np.nan,
         "day_move_adr": d * (row["close"] - pdc) / row["adr"] if row["adr"] else np.nan,
         "checks": {k: bool(v) for k, v in passed.items()},
         "bought": bought, "bought_rank": ccy.get(bought, {}).get("rank"),

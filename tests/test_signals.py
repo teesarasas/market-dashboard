@@ -246,3 +246,35 @@ def test_pairs_today_lists_each_trade(monkeypatch, tmp_path):
     log.add({**base, "status": "skipped", "pair": "GBPUSD", "side": "Long", "entry_time": "2026-11-24T04:00:00+00:00"})
     monkeypatch.setattr(tradelog, "get_log", lambda: (log, None))
     assert run.account_status(NOW)["pairs_today"] == {"AUDUSD": "long -1.00R, short open"}
+
+
+def test_h1_waits_for_a_closed_hour_when_the_last_one_disagrees():
+    from indicators import trend
+    idx = pd.date_range("2026-12-09 00:00", periods=6 * 12, freq="10min", tz="UTC")   # 12 hours of 10m bars
+    close = pd.Series(1.0, index=idx)
+    close[idx >= "2026-12-09 10:00"] = 0.99          # hour 10 closes below the EMA (~1.0)
+    close[idx >= "2026-12-09 11:20"] = 1.01          # hour 11: price pops back above at minute 20
+    ema = trend.htf_ema(close, "1h", 3)
+    side = trend.htf_closed_side(close, "1h", 3)
+    lab = {t.strftime("%H:%M"): trend.h1_label(c, e, s) for t, c, e, s in zip(idx, close, ema, side)}
+    assert lab["10:50"] == "Below"                   # hour 10 complete, below
+    assert lab["11:20"] == "Waiting" and lab["11:40"] == "Waiting"   # live above, last closed hour below
+    assert lab["11:50"] == "Above"                   # the 11:50 bar completes hour 11 above the EMA
+    assert trend.h1_label(1.0, np.nan, 1) is None
+    assert trend.h1_label(1.01, 1.0, np.nan) == "Above"   # no closed hour yet -> live side only
+
+
+def test_waiting_blocks_the_alert_until_the_hour_closes():
+    f = frame([True] * 7, n=200).copy()
+    f["h1_closed_side"] = -1.0                       # last completed H1 bar closed below; live price above
+    assert signals.starts(f, NOW, ALL, config.SIGNAL_COOLDOWN_BARS, config.SIGNAL_LOOKBACK_BARS) == []
+    assert signals.bar_table(f)["H1 side"].iloc[-2] == "Waiting"
+    f["h1_closed_side"] = 1.0
+    assert signals.bar_table(f)["H1 side"].iloc[-2] == "Above"
+
+
+def test_dashboard_uses_last_closed_bar_for_the_hour_side():
+    from indicators import snapshot
+    idx = pd.date_range("2026-12-09 10:30", periods=3, freq="10min", tz="UTC")     # 10:50 bar is still forming
+    ind = pd.DataFrame({"h1_closed_side": [-1.0, -1.0, 1.0]}, index=idx)
+    assert snapshot.last_closed_h1_side(ind) == -1.0  # hour 10 isn't complete until the 10:50 bar closes

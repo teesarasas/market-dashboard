@@ -12,7 +12,7 @@ CONDITIONS = {
     "trend": "State is Trend up / down",
     "adr": f"ADR used ≥ {config.SETUP_ADR_MIN}%",
     "pdhl": "Beyond yesterday's high / low with the trend",
-    "h1": f"H1 price on the trend side of EMA{config.H1_EMA_LENGTH}",
+    "h1": f"H1 on the trend side of EMA{config.H1_EMA_LENGTH} (confirmed by a closed H1 bar)",
     "score": f"Score ≥ {config.SETUP_SCORE_MIN} with the trend",
 }
 

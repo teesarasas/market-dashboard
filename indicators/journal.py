@@ -5,7 +5,8 @@ import numpy as np
 import pandas as pd
 
 import config
-from indicators import currency
+from indicators import currency, trend
+from indicators.snapshot import last_closed_h1_side
 
 
 def session_name(ts: pd.Timestamp) -> str:
@@ -146,8 +147,8 @@ def build_snapshot(name: str, vendor: str, ind: pd.DataFrame, now: pd.Timestamp,
         "natr": last.get("natr"),
         "ema_lag": last.get("ema_lag"),
         "ema_h1": last.get("ema_h1"),
-        "h1_side": (None if pd.isna(last.get("ema_h1", np.nan))
-                    else "Above" if last.get("close") > last.get("ema_h1") else "Below"),
+        "h1_side": trend.h1_label(last.get("close"), last.get("ema_h1", np.nan), last_closed_h1_side(ind)),
+        "h1_closed_side": last_closed_h1_side(ind),
         "adr_used": last.get("adr_used"),
         "prev_day_zone": last.get("prev_day_zone"),
         "prev_day_pos": last.get("prev_day_pos"),
